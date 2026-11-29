@@ -120,13 +120,14 @@ Send the same transfer again with the same `Idempotency-Key` and you get the ori
 
 ## Tests and Load Testing
 
-Metrics are exposed at `http://localhost:8000/metrics`. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export OpenTelemetry traces to Jaeger, Grafana Tempo, or another OTLP collector.
+Metrics are exposed at `http://localhost:8000/metrics`. `GET /health` is a liveness check; `GET /ready` returns 503 when PostgreSQL or Redis is unreachable, so use it as a readiness probe. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export OpenTelemetry traces to Jaeger, Grafana Tempo, or another OTLP collector.
 
-Install the dependencies and run the unit and integration tests against a PostgreSQL and Redis instance:
+Install the dependencies and run the tests. `tests/test_unit.py` needs no services; the integration tests run only when `RUN_INTEGRATION_TESTS=1` is set and the Docker stack is up:
 
 ```bash
 pip install -r requirements.txt
-pytest -q
+pytest -q                              # unit tests
+RUN_INTEGRATION_TESTS=1 pytest -q      # plus integration tests against http://localhost:8000
 ```
 
 The included Locust scenario creates two wallets, funds the source through the admin seed endpoint, and fires transfers at one source wallet:

@@ -7,3 +7,8 @@ work/
 outputs/
 output/
 tmp/
+.archify/
+.github/
+results_*.csv
+*.md
+!README.md

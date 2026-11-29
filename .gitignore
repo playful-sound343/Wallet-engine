@@ -25,3 +25,8 @@ results.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local working files that are not part of the project
+.archify/
+work/
+results_*.csv

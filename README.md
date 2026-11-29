@@ -1,63 +1,48 @@
 # Transactional Double-Entry Wallet Engine
 
-A Docker-based transfer API that protects money records, prevents duplicate requests, and delivers reliable follow-up events. Built with FastAPI, PostgreSQL, SQLAlchemy, Redis, Celery, and RabbitMQ.
+[![CI](https://github.com/playful-sound343/Wallet-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/playful-sound343/Wallet-engine/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+A wallet and transfer API that keeps money records correct under concurrency, retries, and partial failures. Built with FastAPI, PostgreSQL, Redis, Celery, and RabbitMQ, and runs locally with one `docker compose` command.
 
 ## Architecture
 
-![Wallet engine architecture](Architecture.png)
+![Wallet engine architecture](docs/architecture.svg)
 
-1. A client sends an HTTP request with a bearer token to the **Web API** (FastAPI).
-2. **Redis** handles the idempotency claim/replay and per-user rate limiting.
-3. The API runs the transfer in **one PostgreSQL transaction**: it locks both wallets, writes the ledger entries, and records the transfer.
-4. A database trigger creates a pending **outbox event** in that same transaction.
-5. A **Celery worker** (broker: RabbitMQ) polls the outbox, claims rows safely, and sends an HMAC-signed HTTP event to a webhook receiver.
-6. **Jaeger** receives OpenTelemetry traces, and **Prometheus** scrapes `/metrics`.
+1. The **client** calls the API with a JWT and an `Idempotency-Key`.
+2. **Redis** claims the key (or replays a finished response) and enforces rate limits.
+3. The **API** runs the transfer in one **PostgreSQL** transaction: lock both wallets, write a debit and a credit, record the transfer.
+4. A trigger on that insert writes an **outbox** row in the same transaction.
+5. The **Celery worker** polls the outbox and delivers each event as an HMAC-signed webhook. **Celery beat** schedules this and the ledger reconciliation through **RabbitMQ**.
+6. **Prometheus** scrapes `/metrics`; **Jaeger** receives OpenTelemetry traces.
 
-## Design
+## How it stays correct
 
-- `ledger_entries` is append-only. A transfer creates exactly one debit and one credit row with the same `transaction_id`.
-- `wallets.balance` is maintained by a PostgreSQL trigger on every ledger insert, so reads and the insufficient-funds check are O(1). A `CHECK` constraint keeps user wallets from going negative, and the ledger stays the source of truth: a periodic reconciliation job compares every stored balance with `SUM(credits) - SUM(debits)`.
-- Double entry is enforced by the database: a deferred constraint trigger rejects any transaction whose entries don't net to zero at commit.
-- Funding (the dev-only credit endpoint) is a normal transfer from a per-currency **mint** system wallet, so money is never created without a matching debit. The mint is the only wallet allowed to go negative, and it can't be the destination of a user transfer.
-- Users can send to any user's wallet, but only spend from wallets they own.
-- Transfers run in one PostgreSQL transaction and lock both wallets with `SELECT ... FOR UPDATE` in ascending UUID order, which prevents deadlocks and negative balances.
-- `Idempotency-Key` is required for `POST /transfers`. Redis uses `SET NX EX` for the claim and stores the completed HTTP response, so a retried request gets the original response instead of a second transfer. The database is the backstop: `(requested_by, idempotency_key)` is unique on `wallet_transfers`, so a retry that gets past Redis (eviction, flush, failover, or a request slower than the 60s claim) replays the original transfer instead of creating another.
-- Inserting a committed `wallet_transfers` row fires a PostgreSQL trigger that creates one pending outbox event in the same transaction (transactional outbox pattern), so an event is never lost or sent for a transfer that rolled back.
-- Celery polls the outbox with `FOR UPDATE SKIP LOCKED`, dispatches the event, and marks it dispatched or failed. Celery beat runs as its own single-replica container, so `celery-worker` can be scaled without duplicating scheduled tasks.
+| Guarantee | How |
+| --- | --- |
+| Every transfer balances | One debit + one credit per transaction. A deferred constraint trigger rejects any transaction that doesn't net to zero at commit. |
+| History can't be edited | `ledger_entries` is append-only; `UPDATE` and `DELETE` are rejected by a trigger. |
+| No overdrafts | `wallets.balance` is updated by a trigger on every ledger insert, and `CHECK (balance >= 0)` guards user wallets. |
+| No race conditions or deadlocks | Both wallets are locked with `SELECT … FOR UPDATE` in ascending UUID order. |
+| No duplicate transfers on retry | Redis replays the stored response for a repeated `Idempotency-Key`. If Redis loses it, a unique `(user, key)` constraint in PostgreSQL replays the original transfer instead. |
+| No lost or phantom events | The outbox row is written in the transfer's own transaction (transactional outbox); delivery is at-least-once with retries. |
+| Balances match the ledger | A scheduled job compares every stored balance with `SUM(credits) − SUM(debits)`. |
+| Money isn't created from nothing | Funding is a transfer from a per-currency **mint** wallet, the only wallet allowed to go negative. |
 
-## Features
-
-- Double-entry accounting with an append-only ledger
-- JWT authentication and wallet ownership checks
-- Redis-backed idempotency keys and rate limiting
-- Transactional-outbox webhooks with HMAC signatures and retries
-- Prometheus metrics and OpenTelemetry tracing (Jaeger)
-- Concurrency load test with Locust, run in CI
-
-## Tech Stack
+## Tech stack
 
 | Component | Role | Port |
 | --- | --- | --- |
-| FastAPI | Web API, JWT auth, transfer endpoint | 8000 |
-| PostgreSQL | Wallets, immutable ledger, transfers, outbox | 5432 |
-| Redis | Idempotency and rate limits | 6379 |
-| RabbitMQ | Celery task broker | 5672 |
-| Celery worker | Delivers outbox webhooks, runs ledger reconciliation | - |
-| Celery beat | Schedules those tasks (run exactly one) | - |
+| FastAPI | Web API, JWT auth, transfers | 8000 |
+| PostgreSQL 16 | Wallets, ledger, transfers, outbox | 5432 |
+| Redis 7 | Idempotency keys, rate limits | 6379 |
+| RabbitMQ | Celery broker | 5672 |
+| Celery worker / beat | Webhook delivery, reconciliation / scheduling | — |
 | Prometheus | Request metrics | 9090 |
 | Jaeger | Distributed traces | 16686 |
 
-## Concurrency Test Results
-
-The Locust scenario fires 500 concurrent transfers at one source wallet. After the run:
-
-- **0** negative balances
-- **0** balance discrepancies
-- the **500-unit total** across wallets is preserved
-
-CI runs the same 500-user test on every push and uploads the recorded results as a workflow artifact.
-
-## Run Locally with Docker
+## Quick start
 
 ```bash
 cp .env.example .env
@@ -66,44 +51,32 @@ docker compose up --build
 
 | Service | URL |
 | --- | --- |
-| API | http://localhost:8000 |
-| OpenAPI docs (Swagger) | http://localhost:8000/docs |
+| API docs (Swagger) | http://localhost:8000/docs |
 | Prometheus | http://localhost:9090 |
 | Jaeger | http://localhost:16686 |
 
-The local bootstrap user is `wallet-demo` / `wallet-demo-password`. Change these values before sharing the environment.
+Demo login: `wallet-demo` / `wallet-demo-password` (change it before sharing the environment).
 
-## Quick Start: Make a Transfer
-
-Authenticate through Swagger's **Authorize** button, or follow the steps below.
-
-To send money to someone else, register a second user and use one of their wallet IDs as `destination_wallet_id`:
-
-```bash
-curl -s -X POST http://localhost:8000/auth/register -H 'Content-Type: application/json'   -d '{"username": "bob", "password": "a-long-password-for-bob"}'
-```
+### Make a transfer
 
 <details open>
 <summary>macOS / Linux (curl)</summary>
 
 ```bash
-# 1. Get a token
-TOKEN=$(curl -s -X POST http://localhost:8000/auth/token \
-  -d 'username=wallet-demo&password=wallet-demo-password' | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
+API=http://localhost:8000
+json() { python3 -c "import sys, json; print(json.load(sys.stdin)['$1'])"; }
 
-# 2. Create two wallets
-A=$(curl -s -X POST http://localhost:8000/wallets -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"currency":"USD"}' | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
-B=$(curl -s -X POST http://localhost:8000/wallets -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"currency":"USD"}' | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
+# 1. Log in
+TOKEN=$(curl -s -X POST $API/auth/token -d 'username=wallet-demo&password=wallet-demo-password' | json access_token)
+AUTH="Authorization: Bearer $TOKEN"
 
-# 3. Seed the source wallet with 100
-curl -X POST "http://localhost:8000/admin/wallets/$A/credit?amount=100" -H "Authorization: Bearer $TOKEN"
+# 2. Create two wallets and fund the first with 100
+A=$(curl -s -X POST $API/wallets -H "$AUTH" -H 'Content-Type: application/json' -d '{"currency":"USD"}' | json id)
+B=$(curl -s -X POST $API/wallets -H "$AUTH" -H 'Content-Type: application/json' -d '{"currency":"USD"}' | json id)
+curl -s -X POST "$API/admin/wallets/$A/credit?amount=100" -H "$AUTH"
 
-# 4. Transfer 10 (the Idempotency-Key header is required)
-curl -X POST http://localhost:8000/transfers \
-  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: demo-1" \
-  -H 'Content-Type: application/json' \
+# 3. Transfer 10
+curl -s -X POST $API/transfers -H "$AUTH" -H 'Idempotency-Key: demo-1' -H 'Content-Type: application/json' \
   -d "{\"source_wallet_id\":\"$A\",\"destination_wallet_id\":\"$B\",\"amount\":\"10.00\",\"currency\":\"USD\"}"
 ```
 
@@ -113,75 +86,102 @@ curl -X POST http://localhost:8000/transfers \
 <summary>Windows (PowerShell)</summary>
 
 ```powershell
-$token = (Invoke-RestMethod -Method Post http://localhost:8000/auth/token `
-  -ContentType 'application/x-www-form-urlencoded' `
+$api = "http://localhost:8000"
+$token = (Invoke-RestMethod -Method Post "$api/auth/token" -ContentType 'application/x-www-form-urlencoded' `
   -Body 'username=wallet-demo&password=wallet-demo-password').access_token
 $auth = @{ Authorization = "Bearer $token" }
-$a = Invoke-RestMethod -Method Post http://localhost:8000/wallets -Headers $auth -ContentType 'application/json' -Body '{"currency":"USD"}'
-$b = Invoke-RestMethod -Method Post http://localhost:8000/wallets -Headers $auth -ContentType 'application/json' -Body '{"currency":"USD"}'
-Invoke-RestMethod -Method Post "http://localhost:8000/admin/wallets/$($a.id)/credit?amount=100" -Headers $auth
-$transferHeaders = @{ Authorization = "Bearer $token"; "Idempotency-Key" = "demo-1" }
-Invoke-RestMethod -Method Post http://localhost:8000/transfers -Headers $transferHeaders -ContentType 'application/json' -Body (ConvertTo-Json @{source_wallet_id=$a.id; destination_wallet_id=$b.id; amount="10.00"; currency="USD"})
+
+$a = Invoke-RestMethod -Method Post "$api/wallets" -Headers $auth -ContentType 'application/json' -Body '{"currency":"USD"}'
+$b = Invoke-RestMethod -Method Post "$api/wallets" -Headers $auth -ContentType 'application/json' -Body '{"currency":"USD"}'
+Invoke-RestMethod -Method Post "$api/admin/wallets/$($a.id)/credit?amount=100" -Headers $auth
+
+Invoke-RestMethod -Method Post "$api/transfers" -Headers ($auth + @{ "Idempotency-Key" = "demo-1" }) -ContentType 'application/json' `
+  -Body (ConvertTo-Json @{ source_wallet_id = $a.id; destination_wallet_id = $b.id; amount = "10.00"; currency = "USD" })
 ```
 
 </details>
 
-Send the same transfer again with the same `Idempotency-Key` and you get the original response back; no second transfer is made.
+Send the same request again with the same `Idempotency-Key`: you get the original response (with `Idempotent-Replayed: true`) and no second transfer.
 
-## Tests and Load Testing
+To pay another person, register them with `POST /auth/register` and use one of their wallet IDs as `destination_wallet_id`.
 
-Metrics are exposed at `http://localhost:8000/metrics`. `GET /health` is a liveness check; `GET /ready` returns 503 when PostgreSQL or Redis is unreachable, so use it as a readiness probe. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export OpenTelemetry traces to Jaeger, Grafana Tempo, or another OTLP collector.
+## API
 
-Install the dependencies and run the tests. `tests/test_unit.py` needs no services; the integration tests run only when `RUN_INTEGRATION_TESTS=1` is set and the Docker stack is up:
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/auth/register` | Create a user (`ALLOW_REGISTRATION`) |
+| `POST` | `/auth/token` | Log in, returns a JWT |
+| `POST` | `/wallets` | Create a wallet in a currency |
+| `GET` | `/wallets/{id}/balance` | Balance of a wallet you own |
+| `POST` | `/transfers` | Transfer from your wallet to any user's wallet. Requires `Idempotency-Key` |
+| `POST` | `/admin/wallets/{id}/credit` | Fund a wallet from the mint *(development only)* |
+| `GET` | `/admin/reconcile` | Compare stored balances with the ledger *(development only)* |
+| `GET` | `/health` · `/ready` | Liveness · readiness (503 if PostgreSQL or Redis is down) |
+| `GET` | `/metrics` | Prometheus metrics |
+
+## Testing
 
 ```bash
 pip install -r requirements.txt
-pytest -q                              # unit tests
-RUN_INTEGRATION_TESTS=1 pytest -q      # plus integration tests against http://localhost:8000
+pytest -q                            # unit tests, no services needed
+RUN_INTEGRATION_TESTS=1 pytest -q    # + integration tests against the running stack
 ```
 
-The included Locust scenario creates two wallets, funds the source through the admin seed endpoint, and fires transfers at one source wallet:
+The integration tests cover cross-user transfers, opposite-direction transfers running at once, idempotent replay (including after Redis loses the key), and reconciliation.
+
+**Load test.** The Locust scenario sends transfers from 500 concurrent users at a single hot wallet:
 
 ```bash
 locust -f loadtest/locustfile.py --host http://localhost:8000 -u 500 -r 500 --run-time 30s --headless
 ```
 
-On Windows, save timestamped CSV and JSON results with:
-
-```powershell
-.\loadtest\run.ps1
-```
-
-The test reports failed requests and checks the source balance after the run. It intentionally uses a unique idempotency key per request; retry behavior is covered by `tests/test_idempotency.py`.
+Result: **0 failed requests, 0 negative balances, 0 reconciliation differences**, and the total across wallets is preserved. CI runs the same test on every push and uploads the results as a workflow artifact. On Windows, `.\loadtest\run.ps1` saves timestamped CSV and JSON results.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Key settings:
+Copy `.env.example` to `.env`. The defaults are for local development only.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `DATABASE_URL` | Async PostgreSQL connection for the API | local `wallet` database |
+| `DATABASE_URL` | PostgreSQL connection (async) | local `wallet` DB |
 | `REDIS_URL` | Idempotency and rate limiting | `redis://localhost:6379/0` |
 | `CELERY_BROKER_URL` | RabbitMQ broker | local `amqp://` URL |
-| `IDEMPOTENCY_TTL_SECONDS` | How long idempotency keys are kept | `86400` |
-| `RATE_LIMIT_PER_MINUTE` | Requests per minute per user (per client IP when unauthenticated) | `120` |
-| `ALLOW_REGISTRATION` | Enables `POST /auth/register` | `true` |
-| `RECONCILE_INTERVAL_SECONDS` | How often balances are reconciled against the ledger | `300` |
-| `OUTBOX_POLL_SECONDS` | How often the worker polls the outbox | `5` |
+| `JWT_SECRET` | JWT signing secret | placeholder — **replace** |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT lifetime | `60` |
-| `JWT_SECRET` | JWT signing secret | placeholder, replace it |
-| `WEBHOOK_URL` | Where signed events are delivered | local dev receiver |
-| `WEBHOOK_SIGNING_SECRET` | HMAC key for webhook signatures | placeholder, replace it |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Trace export target | empty (disabled) |
+| `ALLOW_REGISTRATION` | Enable `POST /auth/register` | `true` |
+| `RATE_LIMIT_PER_MINUTE` | Per user, or per IP when anonymous | `120` |
+| `IDEMPOTENCY_TTL_SECONDS` | How long responses are kept for replay | `86400` |
+| `OUTBOX_POLL_SECONDS` | Outbox polling interval | `5` |
+| `RECONCILE_INTERVAL_SECONDS` | Ledger reconciliation interval | `300` |
+| `WEBHOOK_URL` | Where events are delivered | local dev receiver |
+| `WEBHOOK_SIGNING_SECRET` | HMAC key for webhooks | placeholder — **replace** |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Trace exporter target | empty (off) |
 
-The Docker defaults are for local development only.
+## Project layout
 
-## Production Notes
+```text
+app/
+  api.py              HTTP endpoints
+  services/           transfer logic and ledger reconciliation
+  idempotency.py      Redis idempotency middleware
+  rate_limit.py       Redis rate-limit middleware
+  worker.py           Celery tasks: outbox delivery, reconciliation
+  models.py           SQLAlchemy models
+alembic/versions/     schema migrations and database triggers
+tests/                unit and integration tests
+loadtest/             Locust scenario and result summary
+```
 
-Behind a load balancer, start uvicorn with `--forwarded-allow-ips=<your proxy IPs>` (or set `FORWARDED_ALLOW_IPS`) so anonymous rate limiting sees the real client IP from `X-Forwarded-For`; never trust that header from arbitrary sources. Set `ALLOW_REGISTRATION=false` if accounts should only be provisioned by an operator.
+## Production notes
 
-This is a reference implementation. For a production deployment, replace the local defaults with managed services, TLS/HTTPS, secret management, backups, alerting, a real identity model, and a hardened external webhook or notification provider.
+This is a reference implementation. Before deploying it:
+
+- Use managed PostgreSQL, Redis, and RabbitMQ with TLS, backups, and alerting, and keep secrets in a secret manager.
+- `ENVIRONMENT=production` disables the development endpoints and refuses to start with placeholder secrets.
+- Run exactly one `celery-beat`; scale `celery-worker` as needed.
+- Behind a load balancer, start uvicorn with `--forwarded-allow-ips=<proxy IPs>` so anonymous rate limiting sees the real client IP.
+- Set `ALLOW_REGISTRATION=false` if accounts should only be created by an operator.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT — see [LICENSE](LICENSE).

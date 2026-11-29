@@ -129,13 +129,32 @@ RUN_INTEGRATION_TESTS=1 pytest -q    # + integration tests against the running s
 
 The integration tests cover cross-user transfers, opposite-direction transfers running at once, idempotent replay (including after Redis loses the key), and reconciliation.
 
-**Load test.** The Locust scenario sends transfers from 500 concurrent users at a single hot wallet:
+## Results
+
+All 500 Locust users send transfers from **one shared wallet**: the worst case, because every transfer has to take the same row lock. The runs below were on a laptop (16 cores) with a single uvicorn process and the whole stack in Docker. The integrity columns were checked in PostgreSQL after each run.
+
+| Run | Transfers | Failed | Throughput | p50 / p95 latency | Negative balances | Unbalanced transactions | Balance drift |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 500 users, 30 s (same as CI) | 862 | **0** | 29.7 /s | 8.6 s / 23 s | **0** | **0** | **0** |
+| 500 users, 60 s | 1,955 | 100 (5.1%), all `503 Retry-After` | 33.5 /s | 8.3 s / 30 s | **0** | **0** | **0** |
+
+What the numbers mean:
+- **Correctness holds under overload.** No run produced a negative balance, an unbalanced ledger transaction, or a stored balance that disagrees with the ledger.
+- **Latency is queueing, not slowness.** 500 users share one lock, so each request waits for the others. Transfers between different wallets don't contend this way.
+- **Overload is shed safely.** When the database connection pool stays saturated, a request gets `503` with `Retry-After` *before* any write. Its Idempotency-Key is released, so retrying is safe.
+- **Throughput varies by run.** It ranged from 30 to 47 transfers/s across runs on the same laptop, depending on other load.
+
+Reproduce:
 
 ```bash
-locust -f loadtest/locustfile.py --host http://localhost:8000 -u 500 -r 500 --run-time 30s --headless
+docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --build --wait
+docker compose -f docker-compose.yml -f docker-compose.ci.yml exec web-api \
+  locust -f /app/loadtest/locustfile.py --host http://web-api:8000 -u 500 -r 500 --run-time 30s --headless --csv /tmp/lt
+docker compose -f docker-compose.yml -f docker-compose.ci.yml exec web-api python /app/loadtest/summarize.py /tmp/lt_stats.csv
+curl -H "Authorization: Bearer $TOKEN" localhost:8000/admin/reconcile   # balances vs ledger
 ```
 
-Result: **0 failed requests, 0 negative balances, 0 reconciliation differences**, and the total across wallets is preserved. CI runs the same test on every push and uploads the results as a workflow artifact. On Windows, `.\loadtest\run.ps1` saves timestamped CSV and JSON results.
+CI runs the 30-second test on every push and uploads the CSV and JSON results as a workflow artifact. On Windows, `.\loadtest\run.ps1` saves timestamped results.
 
 ## Configuration
 

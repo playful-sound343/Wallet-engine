@@ -106,3 +106,17 @@ def test_transfer_response_amount_uses_ledger_scale():
 
     ids = {k: uuid.uuid4() for k in ("transfer_id", "transaction_id", "source_wallet_id", "destination_wallet_id")}
     assert str(TransferResponse(**ids, amount=Decimal("3"), currency="USD").amount) == "3.00000000"
+
+
+def test_connection_pool_exhaustion_is_a_retryable_503():
+    import asyncio
+    import json
+
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    from app.errors import pool_exhausted
+
+    response = asyncio.run(pool_exhausted(None, PoolTimeoutError("QueuePool limit reached")))
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert "Idempotency-Key" in json.loads(response.body)["detail"]

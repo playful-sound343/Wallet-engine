@@ -1,10 +1,12 @@
 import re
 from collections.abc import Awaitable, Callable
 
+import jwt
 from fastapi import Request, Response
 from redis.exceptions import RedisError
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.auth import decode_user_id
 from app.config import get_settings
 from app.redis_client import get_redis
 
@@ -23,14 +25,29 @@ def bucket_path(path: str) -> str:
     return _UUID_SEGMENT.sub("/{id}", path)
 
 
+def rate_limit_identity(request: Request) -> str:
+    """Authenticated callers are limited per user, so many users behind one NAT/proxy don't share a bucket.
+
+    Anonymous callers fall back to the client IP. Behind a load balancer, start uvicorn with
+    `--forwarded-allow-ips=<proxy IPs>` (or FORWARDED_ALLOW_IPS) so `request.client` is the real
+    client from X-Forwarded-For rather than the proxy; only trust headers set by your own proxy.
+    """
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and token:
+        try:
+            return f"user:{decode_user_id(token)}"
+        except (jwt.InvalidTokenError, KeyError, ValueError):
+            pass
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         if request.url.path in EXEMPT_PATHS or request.url.path.startswith("/docs"):
             return await call_next(request)
 
         settings = get_settings()
-        client = request.client.host if request.client else "unknown"
-        key = f"ratelimit:{client}:{request.method}:{bucket_path(request.url.path)}"
+        key = f"ratelimit:{rate_limit_identity(request)}:{request.method}:{bucket_path(request.url.path)}"
         try:
             count = int(await get_redis().eval(RATE_LIMIT_SCRIPT, 1, key, 60))
         except RedisError:

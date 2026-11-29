@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     bootstrap_username: str = "wallet-demo"
     bootstrap_password: str = "change-me-in-production"
     rate_limit_per_minute: int = 120
+    allow_registration: bool = True  # open self-service sign-up; set ALLOW_REGISTRATION=false to disable
+    reconcile_interval_seconds: int = 300
     webhook_url: str | None = None
     webhook_signing_secret: str = "replace-with-webhook-secret"
     webhook_tolerance_seconds: int = 300

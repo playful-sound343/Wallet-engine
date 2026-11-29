@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from celery import Celery
@@ -12,6 +13,7 @@ from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
 from app.models import OutboxEvent, OutboxStatus
+from app.services.reconciliation import reconcile
 from app.webhooks import sign_webhook
 
 logging.basicConfig(level=logging.INFO)
@@ -25,19 +27,31 @@ celery_app.conf.beat_schedule = {
         # drop ticks that queue up while workers are busy instead of piling them up
         "options": {"expires": settings.outbox_poll_seconds},
     },
+    "reconcile-ledger": {
+        "task": "app.worker.reconcile_ledger",
+        "schedule": settings.reconcile_interval_seconds,
+        "options": {"expires": settings.reconcile_interval_seconds},
+    },
 }
 
 LEASE = timedelta(minutes=5)
 
 
-async def _dispatch_pending() -> int:
+@asynccontextmanager
+async def _task_sessions():
     # Celery runs each synchronous task through ``asyncio.run`` (fresh event loop), so use a
     # task-owned, unpooled engine to keep every connection on the loop that created it.
     worker_engine = create_async_engine(settings.database_url, pool_pre_ping=True, poolclass=NullPool)
-    worker_sessions = async_sessionmaker(worker_engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        yield async_sessionmaker(worker_engine, expire_on_commit=False, class_=AsyncSession)
+    finally:
+        await worker_engine.dispose()
+
+
+async def _dispatch_pending() -> int:
     max_attempts = settings.outbox_max_attempts
     processed = 0
-    try:
+    async with _task_sessions() as worker_sessions:
         while processed < 100:
             async with worker_sessions() as session:
                 async with session.begin():
@@ -78,8 +92,17 @@ async def _dispatch_pending() -> int:
                 await session.commit()
             processed += 1
         return processed
-    finally:
-        await worker_engine.dispose()
+
+
+async def _reconcile() -> bool:
+    async with _task_sessions() as worker_sessions, worker_sessions() as session:
+        report = await reconcile(session)
+    if report.ok:
+        logger.info("ledger reconciliation ok")
+    else:
+        logger.error("ledger reconciliation FAILED balance_drift=%s unbalanced_transactions=%s",
+                     report.balance_drift, report.unbalanced_transactions)
+    return report.ok
 
 
 async def deliver_event(event_id, event_type: str, payload: dict) -> None:
@@ -109,3 +132,8 @@ async def deliver_event(event_id, event_type: str, payload: dict) -> None:
 @celery_app.task(name="app.worker.process_outbox")
 def process_outbox() -> int:
     return asyncio.run(_dispatch_pending())
+
+
+@celery_app.task(name="app.worker.reconcile_ledger")
+def reconcile_ledger() -> bool:
+    return asyncio.run(_reconcile())

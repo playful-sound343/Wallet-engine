@@ -92,7 +92,8 @@ services:
 
   celery-worker:
     build: .
-    command: celery -A app.worker.celery_app worker --beat --loglevel=INFO
+    # Beat runs in its own single-replica service below, so this can be scaled without duplicating schedules.
+    command: celery -A app.worker.celery_app worker --loglevel=INFO
     environment:
       DATABASE_URL: postgresql+asyncpg://wallet:wallet@postgres:5432/wallet
       ALEMBIC_DATABASE_URL: postgresql+psycopg2://wallet:wallet@postgres:5432/wallet
@@ -104,6 +105,21 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      web-api:
+        condition: service_healthy
+
+  celery-beat:
+    build: .
+    # Exactly one scheduler. Do not scale this service; scale celery-worker instead.
+    command: celery -A app.worker.celery_app beat --loglevel=INFO --schedule /tmp/celerybeat-schedule
+    environment:
+      DATABASE_URL: postgresql+asyncpg://wallet:wallet@postgres:5432/wallet
+      CELERY_BROKER_URL: amqp://wallet:wallet@rabbitmq:5672//
+      JWT_SECRET: ${JWT_SECRET:-local-only-change-this-secret}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-local-webhook-secret}
+    depends_on:
       rabbitmq:
         condition: service_healthy
       web-api:

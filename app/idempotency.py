@@ -76,7 +76,9 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 }), ex=settings.idempotency_ttl_seconds)
             else:
                 await redis.delete(redis_key)
-            return Response(content=body_out, status_code=response.status_code, headers={"content-type": content_type})
+            # Keep the endpoint's headers (e.g. Idempotent-Replayed); content-length is recomputed.
+            headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
+            return Response(content=body_out, status_code=response.status_code, headers=headers)
         except BaseException:  # includes CancelledError (client disconnect) so the claim isn't stuck
             try:
                 await redis.delete(redis_key)

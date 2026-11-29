@@ -70,3 +70,39 @@ def test_production_rejects_short_jwt_secret():
 def test_production_accepts_strong_config():
     settings = Settings(_env_file=None, environment="production", jwt_secret="x" * 32, bootstrap_password="pw-x", webhook_signing_secret="whs-x")
     assert settings.is_production
+
+
+def _request(headers: dict[str, str]):
+    from starlette.requests import Request
+
+    scope = {"type": "http", "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()], "client": ("203.0.113.7", 1234)}
+    return Request(scope)
+
+
+def test_rate_limit_identity_uses_user_id_for_valid_tokens_and_ip_otherwise():
+    import jwt
+    from datetime import datetime, timedelta, timezone
+
+    from app.config import get_settings
+    from app.rate_limit import rate_limit_identity
+
+    user_id = uuid.uuid4()
+    token = jwt.encode({"sub": str(user_id), "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, get_settings().jwt_secret, algorithm="HS256")
+    assert rate_limit_identity(_request({"Authorization": f"Bearer {token}"})) == f"user:{user_id}"
+    assert rate_limit_identity(_request({"Authorization": "Bearer not-a-jwt"})) == "ip:203.0.113.7"
+    assert rate_limit_identity(_request({})) == "ip:203.0.113.7"
+
+
+@pytest.mark.parametrize("username,password", [("ab", "x" * 12), ("bad name", "x" * 12), ("alice", "short")])
+def test_registration_input_is_validated(username, password):
+    from app.schemas import UserCreate
+
+    with pytest.raises(ValidationError):
+        UserCreate(username=username, password=password)
+
+
+def test_transfer_response_amount_uses_ledger_scale():
+    from app.schemas import TransferResponse
+
+    ids = {k: uuid.uuid4() for k in ("transfer_id", "transaction_id", "source_wallet_id", "destination_wallet_id")}
+    assert str(TransferResponse(**ids, amount=Decimal("3"), currency="USD").amount) == "3.00000000"

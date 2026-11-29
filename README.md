@@ -16,11 +16,14 @@ A Docker-based transfer API that protects money records, prevents duplicate requ
 ## Design
 
 - `ledger_entries` is append-only. A transfer creates exactly one debit and one credit row with the same `transaction_id`.
-- Wallet balances are calculated as `SUM(credits) - SUM(debits)`; there is no mutable balance column.
+- `wallets.balance` is maintained by a PostgreSQL trigger on every ledger insert, so reads and the insufficient-funds check are O(1). A `CHECK` constraint keeps user wallets from going negative, and the ledger stays the source of truth: a periodic reconciliation job compares every stored balance with `SUM(credits) - SUM(debits)`.
+- Double entry is enforced by the database: a deferred constraint trigger rejects any transaction whose entries don't net to zero at commit.
+- Funding (the dev-only credit endpoint) is a normal transfer from a per-currency **mint** system wallet, so money is never created without a matching debit. The mint is the only wallet allowed to go negative, and it can't be the destination of a user transfer.
+- Users can send to any user's wallet, but only spend from wallets they own.
 - Transfers run in one PostgreSQL transaction and lock both wallets with `SELECT ... FOR UPDATE` in ascending UUID order, which prevents deadlocks and negative balances.
-- `Idempotency-Key` is required for `POST /transfers`. Redis uses `SET NX EX` for the claim and stores the completed HTTP response, so a retried request gets the original response instead of a second transfer.
+- `Idempotency-Key` is required for `POST /transfers`. Redis uses `SET NX EX` for the claim and stores the completed HTTP response, so a retried request gets the original response instead of a second transfer. The database is the backstop: `(requested_by, idempotency_key)` is unique on `wallet_transfers`, so a retry that gets past Redis (eviction, flush, failover, or a request slower than the 60s claim) replays the original transfer instead of creating another.
 - Inserting a committed `wallet_transfers` row fires a PostgreSQL trigger that creates one pending outbox event in the same transaction (transactional outbox pattern), so an event is never lost or sent for a transfer that rolled back.
-- Celery polls the outbox with `FOR UPDATE SKIP LOCKED`, dispatches the event, and marks it dispatched or failed.
+- Celery polls the outbox with `FOR UPDATE SKIP LOCKED`, dispatches the event, and marks it dispatched or failed. Celery beat runs as its own single-replica container, so `celery-worker` can be scaled without duplicating scheduled tasks.
 
 ## Features
 
@@ -39,7 +42,8 @@ A Docker-based transfer API that protects money records, prevents duplicate requ
 | PostgreSQL | Wallets, immutable ledger, transfers, outbox | 5432 |
 | Redis | Idempotency and rate limits | 6379 |
 | RabbitMQ | Celery task broker | 5672 |
-| Celery | Polls the outbox and delivers webhooks | - |
+| Celery worker | Delivers outbox webhooks, runs ledger reconciliation | - |
+| Celery beat | Schedules those tasks (run exactly one) | - |
 | Prometheus | Request metrics | 9090 |
 | Jaeger | Distributed traces | 16686 |
 
@@ -72,6 +76,12 @@ The local bootstrap user is `wallet-demo` / `wallet-demo-password`. Change these
 ## Quick Start: Make a Transfer
 
 Authenticate through Swagger's **Authorize** button, or follow the steps below.
+
+To send money to someone else, register a second user and use one of their wallet IDs as `destination_wallet_id`:
+
+```bash
+curl -s -X POST http://localhost:8000/auth/register -H 'Content-Type: application/json'   -d '{"username": "bob", "password": "a-long-password-for-bob"}'
+```
 
 <details open>
 <summary>macOS / Linux (curl)</summary>
@@ -154,7 +164,9 @@ Copy `.env.example` to `.env`. Key settings:
 | `REDIS_URL` | Idempotency and rate limiting | `redis://localhost:6379/0` |
 | `CELERY_BROKER_URL` | RabbitMQ broker | local `amqp://` URL |
 | `IDEMPOTENCY_TTL_SECONDS` | How long idempotency keys are kept | `86400` |
-| `RATE_LIMIT_PER_MINUTE` | Per-user request limit | `120` |
+| `RATE_LIMIT_PER_MINUTE` | Requests per minute per user (per client IP when unauthenticated) | `120` |
+| `ALLOW_REGISTRATION` | Enables `POST /auth/register` | `true` |
+| `RECONCILE_INTERVAL_SECONDS` | How often balances are reconciled against the ledger | `300` |
 | `OUTBOX_POLL_SECONDS` | How often the worker polls the outbox | `5` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT lifetime | `60` |
 | `JWT_SECRET` | JWT signing secret | placeholder, replace it |
@@ -165,6 +177,8 @@ Copy `.env.example` to `.env`. Key settings:
 The Docker defaults are for local development only.
 
 ## Production Notes
+
+Behind a load balancer, start uvicorn with `--forwarded-allow-ips=<your proxy IPs>` (or set `FORWARDED_ALLOW_IPS`) so anonymous rate limiting sees the real client IP from `X-Forwarded-For`; never trust that header from arbitrary sources. Set `ALLOW_REGISTRATION=false` if accounts should only be provisioned by an operator.
 
 This is a reference implementation. For a production deployment, replace the local defaults with managed services, TLS/HTTPS, secret management, backups, alerting, a real identity model, and a hardened external webhook or notification provider.
 

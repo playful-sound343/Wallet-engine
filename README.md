@@ -38,7 +38,7 @@ A wallet and transfer API that keeps money records correct under concurrency, re
 | PostgreSQL 16 | Wallets, ledger, transfers, outbox | 5432 |
 | Redis 7 | Idempotency keys, rate limits | 6379 |
 | RabbitMQ | Celery broker | 5672 |
-| Celery worker / beat | Webhook delivery, reconciliation / scheduling | — |
+| Celery worker / beat | Webhook delivery, reconciliation / scheduling | none |
 | Prometheus | Request metrics | 9090 |
 | Jaeger | Distributed traces | 16686 |
 
@@ -139,10 +139,10 @@ All 500 Locust users send transfers from **one shared wallet**: the worst case, 
 | 500 users, 60 s | 1,955 | 100 (5.1%), all `503 Retry-After` | 33.5 /s | 8.3 s / 30 s | **0** | **0** | **0** |
 
 What the numbers mean:
-- **Correctness holds under overload.** No run produced a negative balance, an unbalanced ledger transaction, or a stored balance that disagrees with the ledger.
-- **Latency is queueing, not slowness.** 500 users share one lock, so each request waits for the others. Transfers between different wallets don't contend this way.
-- **Overload is shed safely.** When the database connection pool stays saturated, a request gets `503` with `Retry-After` *before* any write. Its Idempotency-Key is released, so retrying is safe.
-- **Throughput varies by run.** It ranged from 30 to 47 transfers/s across runs on the same laptop, depending on other load.
+- No run produced a negative balance, an unbalanced ledger transaction, or a stored balance that disagrees with the ledger.
+- The high latency comes from queueing: 500 users share one lock, so each request waits for the others. Transfers between different wallets don't contend this way.
+- When the database connection pool stays saturated, a request gets `503` with `Retry-After` *before* any write. Its Idempotency-Key is released, so retrying is safe.
+- Throughput ranged from 30 to 47 transfers/s across runs on the same laptop, depending on other load.
 
 Reproduce:
 
@@ -165,7 +165,7 @@ Copy `.env.example` to `.env`. The defaults are for local development only.
 | `DATABASE_URL` | PostgreSQL connection (async) | local `wallet` DB |
 | `REDIS_URL` | Idempotency and rate limiting | `redis://localhost:6379/0` |
 | `CELERY_BROKER_URL` | RabbitMQ broker | local `amqp://` URL |
-| `JWT_SECRET` | JWT signing secret | placeholder — **replace** |
+| `JWT_SECRET` | JWT signing secret | placeholder (**replace it**) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT lifetime | `60` |
 | `ALLOW_REGISTRATION` | Enable `POST /auth/register` | `true` |
 | `RATE_LIMIT_PER_MINUTE` | Per user, or per IP when anonymous | `120` |
@@ -173,7 +173,7 @@ Copy `.env.example` to `.env`. The defaults are for local development only.
 | `OUTBOX_POLL_SECONDS` | Outbox polling interval | `5` |
 | `RECONCILE_INTERVAL_SECONDS` | Ledger reconciliation interval | `300` |
 | `WEBHOOK_URL` | Where events are delivered | local dev receiver |
-| `WEBHOOK_SIGNING_SECRET` | HMAC key for webhooks | placeholder — **replace** |
+| `WEBHOOK_SIGNING_SECRET` | HMAC key for webhooks | placeholder (**replace it**) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Trace exporter target | empty (off) |
 
 ## Project layout
@@ -203,4 +203,4 @@ This is a reference implementation. Before deploying it:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)

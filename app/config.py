@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _INSECURE_DEFAULTS = {"replace-with-a-long-random-secret", "change-me-in-production", "replace-with-webhook-secret"}
@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment.lower() == "production"
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_async_driver(cls, v: str) -> str:
+        # Railway's DATABASE_URL is plain postgresql://, which loads the sync psycopg2 driver.
+        for prefix in ("postgresql://", "postgres://"):
+            if v.startswith(prefix):
+                return "postgresql+asyncpg://" + v[len(prefix):]
+        return v
 
     @model_validator(mode="after")
     def _reject_insecure_production_config(self) -> "Settings":

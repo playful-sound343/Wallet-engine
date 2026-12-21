@@ -108,6 +108,21 @@ def test_transfer_response_amount_uses_ledger_scale():
     assert str(TransferResponse(**ids, amount=Decimal("3"), currency="USD").amount) == "3.00000000"
 
 
+def test_sandbox_limit_is_one_bucket_per_ip(monkeypatch):
+    from app import rate_limit
+
+    monkeypatch.setattr(rate_limit, "get_settings", lambda: Settings(_env_file=None, sandbox_mode=True))
+
+    def key(path: str, ip: str, token: str) -> str:
+        from starlette.requests import Request
+
+        headers = [(b"x-real-ip", ip.encode()), (b"authorization", f"Bearer {token}".encode())]
+        return rate_limit.rate_limit_key(Request({"type": "http", "method": "POST", "path": path, "headers": headers}))
+
+    assert key("/auth/register", "198.51.100.1", "a") == key("/transfers", "198.51.100.1", "b")
+    assert key("/transfers", "198.51.100.1", "a") != key("/transfers", "198.51.100.2", "a")
+
+
 def test_connection_pool_exhaustion_is_a_retryable_503():
     import asyncio
     import json

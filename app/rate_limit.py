@@ -25,6 +25,19 @@ def bucket_path(path: str) -> str:
     return _UUID_SEGMENT.sub("/{id}", path)
 
 
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit_key(request: Request) -> str:
+    settings = get_settings()
+    if settings.sandbox_mode:
+        # Registration is open, so a per-user limit could be dodged by registering again. Railway's
+        # edge sets X-Real-IP; only run sandbox mode behind a proxy that overwrites that header.
+        return f"ratelimit:sandbox:{request.headers.get('X-Real-IP') or client_ip(request)}"
+    return f"ratelimit:{rate_limit_identity(request)}:{request.method}:{bucket_path(request.url.path)}"
+
+
 def rate_limit_identity(request: Request) -> str:
     """Authenticated callers are limited per user, so many users behind one NAT/proxy don't share a bucket.
 
@@ -38,7 +51,7 @@ def rate_limit_identity(request: Request) -> str:
             return f"user:{decode_user_id(token)}"
         except (jwt.InvalidTokenError, KeyError, ValueError):
             pass
-    return f"ip:{request.client.host if request.client else 'unknown'}"
+    return f"ip:{client_ip(request)}"
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -47,7 +60,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         settings = get_settings()
-        key = f"ratelimit:{rate_limit_identity(request)}:{request.method}:{bucket_path(request.url.path)}"
+        key = rate_limit_key(request)
         try:
             count = int(await get_redis().eval(RATE_LIMIT_SCRIPT, 1, key, 60))
         except RedisError:

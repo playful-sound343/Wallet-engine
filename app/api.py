@@ -89,17 +89,21 @@ async def seed_wallet(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> BalanceResponse:
-    """Development-only funding endpoint (disabled in production): a balanced transfer from the currency's mint wallet."""
-    if get_settings().is_production:
+    """Demo funding (development, or sandbox mode with a cap): a balanced transfer from the currency's mint wallet."""
+    settings = get_settings()
+    if settings.is_production and not settings.sandbox_mode:
         raise HTTPException(status_code=404, detail="not found")
+    if settings.sandbox_mode and amount > settings.sandbox_max_credit:
+        raise HTTPException(status_code=422, detail=f"sandbox credit is capped at {settings.sandbox_max_credit}")
     await fund_from_mint(session, wallet_id, amount, user)
     return await get_balance(wallet_id, session, user)
 
 
 @router.get("/admin/reconcile", response_model=ReconciliationResponse)
 async def reconcile_ledger(session: AsyncSession = Depends(get_session), _user: User = Depends(get_current_user)) -> ReconciliationResponse:
-    """Development-only: compare stored balances with the ledger and list unbalanced transactions."""
-    if get_settings().is_production:
+    """Development and sandbox: compare stored balances with the ledger and list unbalanced transactions."""
+    settings = get_settings()
+    if settings.is_production and not settings.sandbox_mode:
         raise HTTPException(status_code=404, detail="not found")
     report = await reconcile(session)
     return ReconciliationResponse(ok=report.ok, balance_drift=report.balance_drift, unbalanced_transactions=report.unbalanced_transactions)

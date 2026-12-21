@@ -3,6 +3,7 @@ asyncpg==0.30.0
 celery==5.5.3
 fastapi==0.116.1
 httpx==0.28.1
+hypothesis==6.135.0
 locust==2.39.0
 opentelemetry-api==1.36.0
 opentelemetry-exporter-otlp-proto-grpc==1.36.0

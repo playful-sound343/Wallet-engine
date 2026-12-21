@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     webhook_tolerance_seconds: int = 300
     otel_service_name: str = "wallet-engine"
     otel_exporter_otlp_endpoint: str | None = None
+    # Public demo: production checks stay on, but visitors can fund their own wallets (capped),
+    # and every request from one IP shares a single rate-limit bucket.
+    sandbox_mode: bool = False
+    sandbox_max_credit: int = 1000
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

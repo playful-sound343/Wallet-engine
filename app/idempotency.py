@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 from collections.abc import Awaitable, Callable
 
 import jwt
@@ -10,6 +11,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.auth import decode_user_id
 from app.config import get_settings
 from app.redis_client import get_redis
+
+logger = logging.getLogger(__name__)
 
 PROCESSING = "processing:"
 UNCACHEABLE = {401, 403, 429}
@@ -67,15 +70,20 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             body_out = b"".join([chunk async for chunk in response.body_iterator])
             content_type = response.headers.get("content-type", "application/json")
-            if response.status_code < 500 and response.status_code not in UNCACHEABLE:
-                await redis.set(redis_key, json.dumps({
-                    "fingerprint": fingerprint,
-                    "status_code": response.status_code,
-                    "content_type": content_type,
-                    "body": body_out.decode("utf-8"),
-                }), ex=settings.idempotency_ttl_seconds)
-            else:
-                await redis.delete(redis_key)
+            # The handler has finished (and may have committed), so a Redis failure from here on
+            # must not replace its response. The database constraint still stops a duplicate.
+            try:
+                if response.status_code < 500 and response.status_code not in UNCACHEABLE:
+                    await redis.set(redis_key, json.dumps({
+                        "fingerprint": fingerprint,
+                        "status_code": response.status_code,
+                        "content_type": content_type,
+                        "body": body_out.decode("utf-8"),
+                    }), ex=settings.idempotency_ttl_seconds)
+                else:
+                    await redis.delete(redis_key)
+            except RedisError:
+                logger.warning("could not record idempotency result; the claim will expire", exc_info=True)
             # Keep the endpoint's headers (e.g. Idempotent-Replayed); content-length is recomputed.
             headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
             return Response(content=body_out, status_code=response.status_code, headers=headers)

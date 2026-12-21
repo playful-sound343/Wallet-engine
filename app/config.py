@@ -40,11 +40,24 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def _use_async_driver(cls, v: str) -> str:
-        # Railway's DATABASE_URL is plain postgresql://, which loads the sync psycopg2 driver.
+        # Hosted Postgres hands out libpq-style URLs: plain postgresql:// loads the sync psycopg2
+        # driver, and params like sslmode/channel_binding are rejected by asyncpg.
         for prefix in ("postgresql://", "postgres://"):
             if v.startswith(prefix):
-                return "postgresql+asyncpg://" + v[len(prefix):]
-        return v
+                v = "postgresql+asyncpg://" + v[len(prefix):]
+                break
+        if not v.startswith("postgresql+asyncpg://") or "?" not in v:
+            return v
+        base, query = v.split("?", 1)
+        kept = []
+        for pair in query.split("&"):
+            key, _, val = pair.partition("=")
+            if key in ("channel_binding", "gssencmode", "target_session_attrs"):
+                continue
+            if key == "sslmode":
+                key = "ssl"
+            kept.append(f"{key}={val}")
+        return base + ("?" + "&".join(kept) if kept else "")
 
     @model_validator(mode="after")
     def _reject_insecure_production_config(self) -> "Settings":

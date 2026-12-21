@@ -6,6 +6,8 @@
 
 A wallet and transfer API that keeps money records correct under concurrency, retries, and partial failures. Built with FastAPI, PostgreSQL, Redis, Celery, and RabbitMQ, and runs locally with one `docker compose` command.
 
+**Live sandbox:** [interactive API docs](https://wallet-engine-production.up.railway.app/docs). Demo money only: register, create wallets, add up to 1,000 per credit and make transfers. It runs on a free trial, so it may go offline.
+
 ## Architecture
 
 ![Wallet engine architecture](docs/architecture.svg)

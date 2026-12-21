@@ -144,6 +144,8 @@ What the numbers mean:
 - When the database connection pool stays saturated, a request gets `503` with `Retry-After` *before* any write. Its Idempotency-Key is released, so retrying is safe.
 - Throughput ranged from 30 to 47 transfers/s across runs on the same laptop, depending on other load.
 
+[`docs/benchmarks.md`](docs/benchmarks.md) repeats the test across 2, 100 and 1,000 wallets at 50 to 1,000 users. Spreading the traffic removed most of the 503s (22.4% at 1,000 users on 2 wallets, 0% on 100 or 1,000), but throughput stayed near 40 to 50 transfers/s. So the row lock is not the only limit on this setup. The likely next one is the single Uvicorn process sharing a laptop with the database and the load generator, though that has not been profiled.
+
 Reproduce:
 
 ```bash

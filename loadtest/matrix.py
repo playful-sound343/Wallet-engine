@@ -25,9 +25,9 @@ def compose(*args: str) -> str:
 def run(wallets: int, users: int) -> dict:
     name = f"w{wallets}-u{users}"
     compose("run", "--rm", "--no-deps", "-v", f"{OUT.as_posix()}:/out", "-e", f"LOADTEST_WALLETS={wallets}",
-            "-e", "LOADTEST_PASSWORD=wallet-demo-password", "--user", "root", "web-api",
+            "-e", "LOADTEST_PASSWORD=wallet-demo-password", "-e", f"LOADTEST_MEASURE_SECONDS={SECONDS}", "--user", "root", "web-api",
             "locust", "-f", "/app/loadtest/locustfile.py", "--host", "http://web-api:8000",
-            "-u", str(users), "-r", str(users), "--run-time", f"{SECONDS}s", "--headless", "--reset-stats",
+            "-u", str(users), "-r", str(users), "--headless", "--reset-stats",
             "--only-summary", "--csv", f"/out/{name}")
     with open(OUT / f"{name}_stats.csv", newline="") as handle:
         row = next(r for r in csv.DictReader(handle) if r["Name"] == "POST /transfers")
@@ -47,6 +47,7 @@ def main() -> None:
              f"Each cell is one {SECONDS} s Locust run on a laptop: one Uvicorn process, PostgreSQL, Redis and the load",
              "generator all on the same machine. `2` wallets is the worst case (every transfer takes the same two row",
              "locks). With 100 and 1,000 wallets, traffic is Pareto-skewed (alpha 1.16), so a few wallets stay hot.",
+             "Each run is timed from the moment all users have spawned, after the wallets are created.",
              "Latencies include failed requests. Regenerate with `python loadtest/matrix.py`.", "",
              "| Wallets | Users | Requests | Successful/s | p50 ms | p95 ms | p99 ms | 503 rate | Other failures |",
              "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]

@@ -3,6 +3,7 @@ import random
 import uuid
 from decimal import Decimal
 
+import gevent
 import requests
 from locust import HttpUser, between, events, task
 
@@ -14,7 +15,16 @@ AMOUNT = os.getenv("LOADTEST_AMOUNT", "1.00")
 WALLETS = int(os.getenv("LOADTEST_WALLETS", "0"))
 PARETO_ALPHA = float(os.getenv("LOADTEST_PARETO_ALPHA", "1.16"))  # about 80/20
 
+# Stop this many seconds after the last user has spawned. Unlike --run-time, setup doesn't count. 0 = off.
+MEASURE_SECONDS = int(os.getenv("LOADTEST_MEASURE_SECONDS", "0"))
+
 _shared: dict = {}
+
+
+@events.spawning_complete.add_listener
+def stop_after_measuring(**_kwargs):
+    if MEASURE_SECONDS and _shared.get("environment"):
+        gevent.spawn_later(MEASURE_SECONDS, _shared["environment"].runner.quit)
 
 
 @events.test_start.add_listener
@@ -47,7 +57,7 @@ def set_up_wallets(environment, **_kwargs):
         weights = [1 / (rank ** PARETO_ALPHA) for rank in range(1, WALLETS + 1)]
     else:
         pairs = [(new_wallet(fund=True), new_wallet(fund=False)) for _ in range(PAIRS)]
-    _shared.update(headers=headers, pairs=pairs, wallets=wallets, weights=weights)
+    _shared.update(environment=environment, headers=headers, pairs=pairs, wallets=wallets, weights=weights)
 
 
 class WalletLoadUser(HttpUser):

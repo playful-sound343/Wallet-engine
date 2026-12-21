@@ -67,13 +67,13 @@
   <text class="t" x="560" y="137" text-anchor="middle">PostgreSQL</text>
   <text class="s" x="560" y="155" text-anchor="middle">one transaction per transfer</text>
   <rect class="pill" x="436" y="168" width="248" height="30" rx="6"/>
-  <text class="p" x="448" y="188"><tspan class="code">wallets</tspan> — locked FOR UPDATE</text>
+  <text class="p" x="448" y="188"><tspan class="code">wallets</tspan>: locked FOR UPDATE</text>
   <rect class="pill" x="436" y="206" width="248" height="30" rx="6"/>
-  <text class="p" x="448" y="226"><tspan class="code">ledger_entries</tspan> — debit + credit</text>
+  <text class="p" x="448" y="226"><tspan class="code">ledger_entries</tspan>: debit + credit</text>
   <rect class="pill" x="436" y="244" width="248" height="30" rx="6"/>
-  <text class="p" x="448" y="264"><tspan class="code">wallet_transfers</tspan> — unique key</text>
+  <text class="p" x="448" y="264"><tspan class="code">wallet_transfers</tspan>: unique key</text>
   <rect class="pill" x="436" y="306" width="248" height="30" rx="6"/>
-  <text class="p" x="448" y="326"><tspan class="code">outbox</tspan> — pending event</text>
+  <text class="p" x="448" y="326"><tspan class="code">outbox</tspan>: pending event</text>
   <text class="s" x="560" y="358" text-anchor="middle">balance ≥ 0 · double entry checked at commit</text>
   <!-- Edges that cross the PostgreSQL box are drawn above it -->
   <path class="edge" d="M560,274 V302" marker-end="url(#a)"/>

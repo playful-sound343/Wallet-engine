@@ -38,7 +38,7 @@ A wallet and transfer API that keeps money records correct under concurrency, re
 | PostgreSQL 16 | Wallets, ledger, transfers, outbox | 5432 |
 | Redis 7 | Idempotency keys, rate limits | 6379 |
 | RabbitMQ | Celery broker | 5672 |
-| Celery worker / beat | Webhook delivery, reconciliation / scheduling | — |
+| Celery worker / beat | Webhook delivery, reconciliation / scheduling | none |
 | Prometheus | Request metrics | 9090 |
 | Jaeger | Distributed traces | 16686 |
 
@@ -165,7 +165,7 @@ Copy `.env.example` to `.env`. The defaults are for local development only.
 | `DATABASE_URL` | PostgreSQL connection (async) | local `wallet` DB |
 | `REDIS_URL` | Idempotency and rate limiting | `redis://localhost:6379/0` |
 | `CELERY_BROKER_URL` | RabbitMQ broker | local `amqp://` URL |
-| `JWT_SECRET` | JWT signing secret | placeholder — **replace** |
+| `JWT_SECRET` | JWT signing secret | placeholder (**replace**) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT lifetime | `60` |
 | `ALLOW_REGISTRATION` | Enable `POST /auth/register` | `true` |
 | `RATE_LIMIT_PER_MINUTE` | Per user, or per IP when anonymous | `120` |
@@ -173,7 +173,7 @@ Copy `.env.example` to `.env`. The defaults are for local development only.
 | `OUTBOX_POLL_SECONDS` | Outbox polling interval | `5` |
 | `RECONCILE_INTERVAL_SECONDS` | Ledger reconciliation interval | `300` |
 | `WEBHOOK_URL` | Where events are delivered | local dev receiver |
-| `WEBHOOK_SIGNING_SECRET` | HMAC key for webhooks | placeholder — **replace** |
+| `WEBHOOK_SIGNING_SECRET` | HMAC key for webhooks | placeholder (**replace**) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Trace exporter target | empty (off) |
 
 ## Project layout
@@ -203,4 +203,4 @@ This is a reference implementation. Before deploying it:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

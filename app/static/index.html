@@ -386,10 +386,12 @@ function setBusy(busy) {
   $("#start").disabled = busy || live;
 }
 
-async function guarded(task) {
+async function guarded(task, button, working) {
   if (state.busy) return;
+  const idle = button.textContent;
   setBusy(true);
-  try { await task(); } finally { setBusy(false); }
+  button.textContent = working;
+  try { await task(); } finally { button.textContent = idle; setBusy(false); }
 }
 
 $("#start").onclick = () => guarded(async () => {
@@ -410,7 +412,7 @@ $("#start").onclick = () => guarded(async () => {
   $("#s1").classList.add("done");
   log(201, `Signed in as ${username}. Two wallets opened.`);
   await refresh();
-});
+}, $("#start"), "Creating account… (about 10 seconds)");
 
 for (const group of document.querySelectorAll(".chips")) {
   group.onclick = (event) => {
@@ -440,7 +442,7 @@ $("#fund").onclick = () => guarded(async () => {
   log(r.status, r.ok ? `Added ${fmt(text)} to ${which === "a" ? "Alice" : "Bob"}` : "Top-up refused", { detail: r.ok ? "" : r.message });
   if (r.ok) state.funded += Number(text);
   await refresh();
-});
+}, $("#fund"), "Adding…");
 
 function transferBody(from, to, amount) {
   return { source_wallet_id: state[from], destination_wallet_id: state[to], amount, currency: "INR" };
@@ -499,7 +501,7 @@ $("#send").onclick = () => guarded(async () => {
   } else {
     summary(`Source wallet went from ${fmt(sourceBefore)} to ${fmt(state.bal[from])}. It never went below zero.`, state.bal[from] < 0);
   }
-});
+}, $("#send"), "Sending…");
 
 fetch("/ready").then((r) => r.json().then((d) => ({ ok: r.ok, d }))).then(({ ok, d }) => {
   $("#dot").classList.toggle("up", ok);

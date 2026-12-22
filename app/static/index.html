@@ -4,172 +4,506 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Wallet Engine: a double-entry payments API</title>
-  <meta name="description" content="A wallet and transfer API that stays correct under concurrency, retries and partial failures. Try the live sandbox.">
+  <meta name="description" content="A wallet and transfer API that stays correct under concurrency, retries and partial failures. Try it live, then read how it works.">
   <style>
-    :root { --bg:#f7f7f5; --panel:#fff; --line:#e2e2dd; --text:#1c1e22; --muted:#666b74; --accent:#0f6b4a; --ink:#fff; --bad:#b42318;
-      --mono: ui-monospace, SFMono-Regular, Consolas, monospace; color-scheme: light dark;
-      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-    @media (prefers-color-scheme: dark) { :root { --bg:#101412; --panel:#171c19; --line:#2a322d; --text:#e8ece9; --muted:#9aa49d; --accent:#3dbd8a; --ink:#07130d; --bad:#ff9c92; } }
+    :root {
+      --bg: #f5f6f4; --panel: #fff; --soft: #eef1ee; --line: #dfe3df; --text: #17201b; --muted: #5d6a62;
+      --accent: #0b7a52; --accent-soft: #dff3ea; --ink: #fff; --bad: #b42318; --bad-soft: #fde8e6; --warn: #8a5a00; --warn-soft: #fdf1d6;
+      --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+      color-scheme: light dark;
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0e1310; --panel: #151b17; --soft: #1b231e; --line: #27312b; --text: #e7ece8; --muted: #98a59c;
+              --accent: #3fc08c; --accent-soft: #14392b; --ink: #07140d; --bad: #ff9c92; --bad-soft: #3a1b18; --warn: #f0c36a; --warn-soft: #382c10; }
+    }
     * { box-sizing: border-box; }
     body { margin: 0; }
-    main { max-width: 820px; margin: 0 auto; padding: 48px 24px 72px; }
-    h1 { font-size: 34px; line-height: 1.2; margin: 0 0 12px; }
-    h2 { font-size: 18px; margin: 36px 0 10px; }
-    p { margin: 0 0 12px; }
-    .lead { font-size: 18px; color: var(--muted); }
     a { color: var(--accent); }
-    .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0 8px; }
-    .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; font: inherit; cursor: pointer; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+    nav { display: flex; align-items: center; gap: 20px; padding: 18px 0; }
+    nav b { font-size: 17px; margin-right: auto; }
+    nav a { color: var(--muted); text-decoration: none; font-size: 15px; }
+    nav a:hover { color: var(--text); }
+
+    .hero { padding: 40px 0 28px; max-width: 760px; }
+    .hero h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.12; margin: 0 0 16px; letter-spacing: -0.02em; }
+    .hero p { font-size: 18px; color: var(--muted); margin: 0 0 20px; }
+    .facts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+    .facts li { padding: 5px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); font-size: 14px; }
+    .live { font-size: 14px; color: var(--muted); margin-top: 14px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
+    .dot.up { background: var(--accent); }
+
+    section.block { padding: 36px 0; }
+    h2 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0 0 22px; max-width: 700px; }
+    h3 { font-size: 16px; margin: 0 0 8px; }
+
+    .demo { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
+    @media (max-width: 860px) { .demo { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+    .stack { display: grid; gap: 20px; }
+    .step { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--line); }
+    .step:first-child { border-top: 0; padding-top: 0; }
+    .step h3 { display: flex; align-items: center; gap: 10px; margin: 0; }
+    .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--soft); font-size: 13px; font-weight: 700; }
+    .step.done .num { background: var(--accent); color: var(--ink); }
+    .hint { font-size: 13.5px; color: var(--muted); margin: 0; }
+    label { font-size: 14px; font-weight: 600; display: grid; gap: 4px; }
+    input[type=number], select { font: inherit; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; }
+    input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { padding: 4px 11px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+    .chip:hover:not(:disabled) { border-color: var(--accent); }
+    .btn { padding: 10px 16px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--ink); }
-    .btn:disabled { opacity: .55; cursor: wait; }
-    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .status { font-size: 14px; color: var(--muted); }
-    .card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 20px; }
-    ol.steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
-    ol.steps li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
-    ol.steps li b { font-weight: 600; }
-    ol.steps li code { display: block; color: var(--muted); font: 12.5px var(--mono); overflow-wrap: anywhere; }
-    .mark { font-weight: 700; color: var(--muted); }
-    li.ok .mark { color: var(--accent); }
-    li.fail .mark, li.fail code { color: var(--bad); }
-    .balances { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-    .balance { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-    .balance span { display: block; font-size: 13px; color: var(--muted); }
-    .balance b { font-size: 26px; font-variant-numeric: tabular-nums; }
-    .verdict { margin-top: 14px; font-weight: 600; }
-    ul { padding-left: 20px; margin: 0 0 12px; }
-    li { margin-bottom: 4px; }
-    footer { margin-top: 40px; font-size: 14px; color: var(--muted); }
-    .error { color: var(--bad); }
+    button:disabled, input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }
+    .btn:hover:not(:disabled) { filter: brightness(1.06); }
+
+    .wallets { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .wallet { border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--soft); transition: background .3s, border-color .3s; }
+    .wallet.flash { background: var(--accent-soft); border-color: var(--accent); }
+    .wallet small { color: var(--muted); font-size: 13px; }
+    .wallet .amount { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .wallet .id { font: 11.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+    .books { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 14px; color: var(--muted); }
+    .books b { color: var(--text); }
+    .pill { padding: 2px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; background: var(--soft); }
+    .pill.ok { background: var(--accent-soft); color: var(--accent); }
+    .pill.bad { background: var(--bad-soft); color: var(--bad); }
+
+    .log { margin-top: 18px; display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+    .log:empty::before { content: "Requests and responses appear here."; color: var(--muted); font-size: 14px; }
+    .entry { display: grid; grid-template-columns: 44px 1fr; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: 14px; }
+    .entry .code { font: 600 13px var(--mono); }
+    .entry.ok .code { color: var(--accent); } .entry.bad .code { color: var(--bad); } .entry.warn .code { color: var(--warn); }
+    .entry code { display: block; font: 12.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+    .entry.summary { background: var(--accent-soft); }
+    .entry.summary.bad { background: var(--bad-soft); }
+    .badge { margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 600; }
+
+    .pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 22px; padding: 0; list-style: none; font-size: 13.5px; }
+    .pipeline li { padding: 6px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+    .pipeline li.r { border-left: 3px solid #d6483b; } .pipeline li.p { border-left: 3px solid #3b6fd6; }
+    .pipeline li + li::before { content: none; }
+    .arrow { color: var(--muted); }
+    ol.how { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+    ol.how > li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 14px; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    ol.how > li::before { content: counter(s); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+    ol.how h3 { margin: 0 0 4px; } ol.how p { margin: 0; color: var(--muted); }
+    ol.how .tag { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px; margin-left: 8px; background: var(--soft); color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 15px; }
+    th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { background: var(--soft); font-size: 13px; color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: 0; }
+    .scroll { overflow-x: auto; }
+    pre { margin: 0; padding: 16px; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); overflow: auto; font: 13px/1.55 var(--mono); }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+    .limits li { margin-bottom: 6px; }
+    footer { padding: 36px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); margin-top: 20px; }
   </style>
 </head>
 <body>
-<main>
-  <h1>A wallet API that never loses or duplicates money</h1>
-  <p class="lead">Move money between wallets through a double-entry ledger. It stays correct when requests collide, when a client retries, and when a server fails halfway through.</p>
-  <div class="links">
-    <a class="btn primary" href="/docs">Interactive API docs</a>
-    <a class="btn" href="https://github.com/playful-sound343/Wallet-engine">Source code</a>
-    <a class="btn" href="https://github.com/playful-sound343/Wallet-engine/blob/main/docs/benchmarks.md">Load-test results</a>
-  </div>
-  <p class="status" id="status">Checking the service…</p>
+<div class="wrap">
+  <nav aria-label="Site">
+    <b>Wallet Engine</b>
+    <a href="#demo">Live demo</a>
+    <a href="#how">How it works</a>
+    <a href="#failures">Failure cases</a>
+    <a href="/docs">API docs</a>
+    <a href="https://github.com/playful-sound343/Wallet-engine">Source</a>
+  </nav>
 
-  <h2>Try it</h2>
-  <div class="card">
-    <p>This creates a throwaway user and two wallets in the sandbox, funds one with 500 (demo money), sends 100 across, then <b>sends the same request again</b> as a client retry would. The retry should not move any more money.</p>
-    <button class="btn primary" id="run">Run the demo</button>
-    <ol class="steps" id="steps" aria-live="polite"></ol>
-    <div class="balances" id="balances" hidden>
-      <div class="balance"><span>Wallet A</span><b id="balA">-</b></div>
-      <div class="balance"><span>Wallet B</span><b id="balB">-</b></div>
+  <header class="hero">
+    <h1>Move money between wallets without ever losing or duplicating it</h1>
+    <p>A payments backend built on a double-entry ledger. It stays correct when requests collide, when a client retries, and when a server fails halfway through.</p>
+    <ul class="facts">
+      <li>FastAPI · PostgreSQL · Redis</li>
+      <li>500 concurrent users on one wallet, zero negative balances</li>
+      <li>Retries never pay twice</li>
+    </ul>
+    <p class="live"><span class="dot" id="dot"></span><span id="status">Checking the service…</span></p>
+  </header>
+
+  <section class="block" id="demo">
+    <h2>Try it live</h2>
+    <p class="sub">This runs against the real sandbox API from your browser. Pick amounts, send money, then trigger the failures a payments system has to survive and watch the balances.</p>
+
+    <div class="demo">
+      <div class="card">
+        <div class="step" id="s1">
+          <h3><span class="num">1</span> Open a sandbox account</h3>
+          <p class="hint">Creates a throwaway user with two empty wallets, Alice and Bob, in INR (demo money).</p>
+          <button class="btn primary" id="start">Create account and wallets</button>
+        </div>
+
+        <div class="step" id="s2">
+          <h3><span class="num">2</span> Add demo money</h3>
+          <div class="row">
+            <label>Wallet
+              <select id="fundWallet" disabled><option value="a">Alice</option><option value="b">Bob</option></select>
+            </label>
+            <label>Amount
+              <input type="number" id="fundAmount" value="500" min="1" max="1000" step="any" inputmode="decimal" disabled>
+            </label>
+          </div>
+          <div class="chips" data-for="fundAmount"><button class="chip" data-v="100" disabled>100</button><button class="chip" data-v="500" disabled>500</button><button class="chip" data-v="1000" disabled>1,000</button></div>
+          <p class="hint">The sandbox caps a top-up at 1,000. Funding is a normal transfer from a system wallet, so the books still balance.</p>
+          <button class="btn" id="fund" disabled>Add money</button>
+        </div>
+
+        <div class="step" id="s3">
+          <h3><span class="num">3</span> Send money</h3>
+          <div class="row">
+            <label>Direction
+              <select id="direction" disabled><option value="ab">Alice → Bob</option><option value="ba">Bob → Alice</option></select>
+            </label>
+            <label>Amount
+              <input type="number" id="sendAmount" value="100" min="0.01" step="any" inputmode="decimal" disabled>
+            </label>
+          </div>
+          <div class="chips" data-for="sendAmount"><button class="chip" data-v="10" disabled>10</button><button class="chip" data-v="50" disabled>50</button><button class="chip" data-v="100" disabled>100</button><button class="chip" data-v="max" disabled>All</button></div>
+          <label>What should happen
+            <select id="mode" disabled>
+              <option value="once">Send once</option>
+              <option value="retry">Send, then retry the same request</option>
+              <option value="double">Double-click: two identical requests at the same instant</option>
+              <option value="race">Race: several different transfers at the same instant</option>
+            </select>
+          </label>
+          <label id="raceRow" hidden>Simultaneous transfers
+            <input type="number" id="raceCount" value="6" min="2" max="10" step="1" disabled>
+          </label>
+          <p class="hint" id="modeHint"></p>
+          <button class="btn primary" id="send" disabled>Send</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="wallets" aria-live="polite">
+          <div class="wallet" id="wa"><small>Alice</small><div class="amount" id="balA">0.00</div><div class="id" id="idA">no wallet yet</div></div>
+          <div class="wallet" id="wb"><small>Bob</small><div class="amount" id="balB">0.00</div><div class="id" id="idB">no wallet yet</div></div>
+        </div>
+        <div class="books">
+          <span>Money added: <b id="funded">0.00</b></span>
+          <span>Alice + Bob: <b id="sum">0.00</b></span>
+          <span>Ledger check: <span class="pill" id="books">not run</span></span>
+        </div>
+        <div class="log" id="log" aria-live="polite"></div>
+      </div>
     </div>
-    <p class="verdict" id="verdict"></p>
-  </div>
+  </section>
 
-  <h2>What makes it correct</h2>
-  <ul>
-    <li>Every transfer is two ledger entries that must add up to zero. The database rejects anything else.</li>
-    <li>Both wallets are locked in a fixed order, so concurrent transfers cannot deadlock or overspend.</li>
-    <li>Each request carries an idempotency key. A retry returns the first answer instead of paying twice.</li>
-    <li>A reconciliation check compares every stored balance with the ledger.</li>
-  </ul>
+  <section class="block" id="how">
+    <h2>What happens to one transfer</h2>
+    <p class="sub">A transfer passes two cheap checks in Redis, then one PostgreSQL transaction does the real work. The database, not the application, has the final say on every rule that protects money.</p>
+    <ul class="pipeline" aria-label="Request path">
+      <li>Client</li><li class="arrow">→</li>
+      <li class="r">Rate limit</li><li class="arrow">→</li>
+      <li class="r">Idempotency claim</li><li class="arrow">→</li>
+      <li class="p">Lock wallets</li><li class="arrow">→</li>
+      <li class="p">Check and write</li><li class="arrow">→</li>
+      <li class="p">Triggers</li><li class="arrow">→</li>
+      <li class="p">Commit</li>
+    </ul>
+    <ol class="how">
+      <li><div><h3>Rate limit <span class="tag">Redis</span></h3>
+        <p>An atomic counter (<code>INCR</code> with a 60-second expiry, in one Lua script) per signed-in user, or per IP before sign-in. Too many requests get <code>429</code>. If Redis is unreachable the request is refused with <code>503</code> rather than let through unchecked.</p></div></li>
+      <li><div><h3>Idempotency claim <span class="tag">Redis</span></h3>
+        <p>Every transfer must carry an <code>Idempotency-Key</code>. The server claims it with <code>SET … NX</code> and stores a SHA-256 fingerprint of the request body. The same key and body after completion replays the saved response (header <code>Idempotent-Replayed: true</code>). The same key while the first request is still running gets <code>409</code>. The same key with a different body gets <code>422</code>.</p></div></li>
+      <li><div><h3>Lock both wallets <span class="tag">PostgreSQL</span></h3>
+        <p>The transaction runs <code>SELECT … FOR UPDATE</code> on both wallet rows, always in ascending ID order. If two transfers in opposite directions each locked their own source first, they would wait on each other forever. One fixed order makes that cycle impossible.</p></div></li>
+      <li><div><h3>Check again, under the lock <span class="tag">PostgreSQL</span></h3>
+        <p>The key is looked up in <code>wallet_transfers</code>, which has a unique constraint on (user, key). Redis is the fast path; Postgres is the authority, so a retry is still safe if Redis forgets the key. Then the wallet owner, currency and funds are checked. Because the balance is read while holding the lock, two requests can never both see the same money as available.</p></div></li>
+      <li><div><h3>Write the ledger <span class="tag">PostgreSQL</span></h3>
+        <p>One <code>wallet_transfers</code> row and two <code>ledger_entries</code> rows: a debit on the source and a credit on the destination. Application code never edits a balance directly.</p></div></li>
+      <li><div><h3>Triggers enforce the rules <span class="tag">PostgreSQL</span></h3>
+        <p>An insert trigger applies each ledger entry to the wallet balance. A <code>CHECK (balance &gt;= 0)</code> backs up the funds check. A deferred constraint trigger runs at <code>COMMIT</code> and rejects any transaction whose debits and credits do not net to zero. Another trigger makes <code>ledger_entries</code> append-only, and a transfer also queues a webhook event in the same transaction.</p></div></li>
+      <li><div><h3>Commit, then remember the answer <span class="tag">Redis</span></h3>
+        <p>After the commit the response is saved for 24 hours so retries get the identical reply. If Redis fails at this point the transfer stays successful, and the database constraint still stops a duplicate.</p></div></li>
+    </ol>
+  </section>
 
-  <footer>This is a public sandbox with demo money. Data is wiped regularly and may go offline, because it runs on free hosting.</footer>
-</main>
+  <section class="block" id="failures">
+    <h2>What it survives</h2>
+    <p class="sub">Each row is a real failure mode and the mechanism that handles it. The first three are buttons in the demo above.</p>
+    <div class="scroll"><table>
+      <tr><th>What goes wrong</th><th>What the system does</th><th>Mechanism</th></tr>
+      <tr><td>A client times out and retries</td><td>Returns the original result. Money moves once.</td><td>Idempotency key, Redis cache, unique constraint in Postgres</td></tr>
+      <tr><td>A user double-clicks</td><td>One request runs; the other gets <code>409</code> or the saved reply.</td><td><code>SET NX</code> claim</td></tr>
+      <tr><td>Many requests spend the same balance</td><td>They run one at a time. Only as many succeed as the balance covers; the rest get <code>422 insufficient funds</code>.</td><td>Row lock, funds check under the lock, <code>CHECK (balance &gt;= 0)</code></td></tr>
+      <tr><td>Alice → Bob and Bob → Alice at once</td><td>Both finish. Neither deadlocks.</td><td>Locks taken in ascending ID order</td></tr>
+      <tr><td>The server dies mid-transfer</td><td>Nothing is half written. The retry succeeds once the 60-second claim expires.</td><td>One transaction, so debit and credit commit together or not at all</td></tr>
+      <tr><td>Redis loses the key or fails after the commit</td><td>The committed transfer is still reported as a success. A repeat is recognised from the database.</td><td>Postgres unique constraint, errors after commit are caught</td></tr>
+      <tr><td>Someone edits or deletes ledger rows</td><td>The database refuses.</td><td>Append-only trigger</td></tr>
+      <tr><td>A balance drifts from the ledger</td><td>Reconciliation reports it.</td><td>Compares each stored balance with the sum of its ledger entries</td></tr>
+      <tr><td>The connection pool is saturated</td><td><code>503</code> with <code>Retry-After</code> before any write. The key is released, so retrying is safe.</td><td>Pool timeout handler</td></tr>
+    </table></div>
+  </section>
+
+  <section class="block">
+    <h2>Two of the rules, in code</h2>
+    <p class="sub">Abridged from the repository.</p>
+    <div class="two">
+      <div><h3>Deterministic lock order (Python)</h3>
+<pre>async def _lock_wallets(session, wallet_ids):
+    wallets = {}
+    for wallet_id in sorted(set(wallet_ids), key=str):
+        wallet = await session.scalar(
+            select(Wallet)
+            .where(Wallet.id == wallet_id)
+            .with_for_update()
+        )
+        wallets[wallet_id] = wallet
+    return wallets</pre></div>
+      <div><h3>Double entry, checked at commit (SQL)</h3>
+<pre>CREATE CONSTRAINT TRIGGER ledger_entries_double_entry
+AFTER INSERT ON ledger_entries
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION assert_transaction_balanced();
+
+-- at COMMIT, per transaction:
+--   SUM(credits) - SUM(debits) must equal 0,
+--   otherwise the whole transaction is rolled back.</pre></div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2>Honest limits</h2>
+    <ul class="limits">
+      <li>Transfers on one wallet are serialized by design. With 500 users on a single wallet the laptop test sustained about 30 transfers per second, and requests waited several seconds in the queue.</li>
+      <li>Spreading traffic over 100 or 1,000 wallets removed most refused requests but did not raise throughput past about 40 to 50 per second. The likely cause is a single server process sharing a laptop with the database and load generator. I have not profiled it.</li>
+      <li>This sandbox runs the API only. The webhook worker and message queue are not deployed here, and the demo uses demo money with a 1,000 top-up cap.</li>
+      <li>Details and raw numbers: <a href="https://github.com/playful-sound343/Wallet-engine/blob/main/docs/benchmarks.md">load-test results</a>.</li>
+    </ul>
+  </section>
+
+  <footer>A public sandbox with demo money. Data is wiped regularly and it may go offline, because it runs on free hosting.
+    <a href="/docs">API docs</a> · <a href="https://github.com/playful-sound343/Wallet-engine">Source code</a></footer>
+</div>
+
 <script>
 const $ = (s) => document.querySelector(s);
-const steps = $("#steps");
+const state = { token: null, a: null, b: null, bal: { a: 0, b: 0 }, funded: 0, busy: false };
+const fmt = (v) => Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const random = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+const validAmount = (text) => /^\d+(\.\d{1,8})?$/.test(text) && Number(text) > 0;
 
-async function call(method, path, { body, token, form, headers } = {}) {
+const HINTS = {
+  once: "A single transfer. Try an amount larger than the balance to see it refused.",
+  retry: "Sends the request, then sends it again with the same Idempotency-Key, like a client that never saw the first reply. The second should be a replay.",
+  double: "Fires two identical requests together. Only one transfer should be created.",
+  race: "Several different transfers, each with its own key, hit the same wallet together. If they add up to more than the balance, some must be refused and the balance must stay at zero or above.",
+};
+
+async function call(method, path, { body, form, headers } = {}) {
   const head = { ...(headers || {}) };
+  if (state.token) head.Authorization = `Bearer ${state.token}`;
   let payload;
   if (body) {
     payload = form ? new URLSearchParams(body) : JSON.stringify(body);
     if (!form) head["Content-Type"] = "application/json";
   }
-  if (token) head.Authorization = `Bearer ${token}`;
-  const response = await fetch(path, { method, headers: head, body: payload });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`${response.status} ${typeof data.detail === "string" ? data.detail : "request failed"}`);
-  return data;
-}
-
-function step(title) {
-  const item = document.createElement("li");
-  item.innerHTML = '<span class="mark">…</span><div><b></b><code></code></div>';
-  item.querySelector("b").textContent = title;
-  steps.append(item);
-  return (ok, detail) => {
-    item.className = ok ? "ok" : "fail";
-    item.querySelector(".mark").textContent = ok ? "✓" : "✗";
-    item.querySelector("code").textContent = detail;
-  };
-}
-
-const random = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-const money = (value) => Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-async function demo() {
-  steps.replaceChildren();
-  $("#balances").hidden = true;
-  $("#verdict").textContent = "";
-  $("#verdict").className = "verdict";
-  const username = `demo-${random(4)}`;
-  const password = random(16);  // lives only in this page's memory
-  let done;
   try {
-    done = step("Create a throwaway user");
-    await call("POST", "/auth/register", { body: { username, password } });
-    const { access_token: token } = await call("POST", "/auth/token", { body: { username, password }, form: true });
-    done(true, `signed in as ${username}`);
-
-    done = step("Open two wallets");
-    const a = (await call("POST", "/wallets", { body: { currency: "INR" }, token })).id;
-    const b = (await call("POST", "/wallets", { body: { currency: "INR" }, token })).id;
-    done(true, `A ${a}\nB ${b}`.replace("\n", "  ·  "));
-
-    done = step("Fund wallet A with 500 (demo money)");
-    await call("POST", `/admin/wallets/${a}/credit?amount=500`, { token });
-    done(true, "a balanced transfer from the currency's mint wallet");
-
-    const transfer = { source_wallet_id: a, destination_wallet_id: b, amount: "100", currency: "INR" };
-    const key = crypto.randomUUID();
-    done = step("Transfer 100 from A to B");
-    const first = await call("POST", "/transfers", { body: transfer, token, headers: { "Idempotency-Key": key } });
-    done(true, `transfer ${first.transfer_id}`);
-
-    done = step("Send the identical request again (a client retry)");
-    const second = await call("POST", "/transfers", { body: transfer, token, headers: { "Idempotency-Key": key } });
-    const same = second.transfer_id === first.transfer_id;
-    done(same, same ? "same transfer id returned, nothing moved twice" : "a different transfer was created");
-
-    done = step("Check the balances and the ledger");
-    const balA = await call("GET", `/wallets/${a}/balance`, { token });
-    const balB = await call("GET", `/wallets/${b}/balance`, { token });
-    const books = await call("GET", "/admin/reconcile", { token });
-    $("#balances").hidden = false;
-    $("#balA").textContent = money(balA.balance);
-    $("#balB").textContent = money(balB.balance);
-    const correct = Number(balA.balance) === 400 && Number(balB.balance) === 100 && books.ok;
-    done(correct, `ledger check: ${books.ok ? "balanced" : "DRIFT"}`);
-    $("#verdict").textContent = correct
-      ? "Correct: 400 and 100, the retry was ignored, and the books balance."
-      : "The result was not what was expected.";
-  } catch (error) {
-    done?.(false, error.message);
-    $("#verdict").textContent = "The demo stopped. If you ran it many times in a minute, the rate limit may have applied; wait a moment and try again.";
-    $("#verdict").className = "verdict error";
+    const r = await fetch(path, { method, headers: head, body: payload });
+    const data = await r.json().catch(() => ({}));
+    const d = data.detail;
+    const message = typeof d === "string" ? d : Array.isArray(d) ? d.map((e) => e.msg).join("; ") : "";
+    return { status: r.status, ok: r.ok, data, message, replayed: r.headers.get("Idempotent-Replayed") === "true" };
+  } catch {
+    return { status: 0, ok: false, data: {}, message: "network error", replayed: false };
   }
 }
 
-$("#run").onclick = async () => {
-  $("#run").disabled = true;
-  await demo();
-  $("#run").disabled = false;
+function log(status, text, { detail = "", badge = "", kind } = {}) {
+  const tone = kind || (status >= 200 && status < 300 ? "ok" : status === 409 || status === 429 ? "warn" : "bad");
+  const item = document.createElement("div");
+  item.className = `entry ${tone}`;
+  const code = document.createElement("div");
+  code.className = "code";
+  code.textContent = status || "";
+  const body = document.createElement("div");
+  body.append(text);
+  if (badge) {
+    const b = document.createElement("span");
+    b.className = "badge";
+    b.textContent = badge;
+    body.append(b);
+  }
+  if (detail) {
+    const c = document.createElement("code");
+    c.textContent = detail;
+    body.append(c);
+  }
+  item.append(code, body);
+  $("#log").prepend(item);
+}
+
+function summary(text, bad = false) {
+  const item = document.createElement("div");
+  item.className = `entry summary${bad ? " bad" : ""}`;
+  item.innerHTML = '<div class="code">=</div><div></div>';
+  item.lastChild.textContent = text;
+  $("#log").prepend(item);
+}
+
+function render() {
+  $("#balA").textContent = fmt(state.bal.a);
+  $("#balB").textContent = fmt(state.bal.b);
+  $("#funded").textContent = fmt(state.funded);
+  $("#sum").textContent = fmt(state.bal.a + state.bal.b);
+}
+
+function flash(which) {
+  const el = $(which === "a" ? "#wa" : "#wb");
+  el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), 900);
+}
+
+async function refresh() {
+  const [a, b, books] = await Promise.all([
+    call("GET", `/wallets/${state.a}/balance`), call("GET", `/wallets/${state.b}/balance`), call("GET", "/admin/reconcile"),
+  ]);
+  const before = { ...state.bal };
+  if (a.ok) state.bal.a = Number(a.data.balance);
+  if (b.ok) state.bal.b = Number(b.data.balance);
+  render();
+  if (state.bal.a !== before.a) flash("a");
+  if (state.bal.b !== before.b) flash("b");
+  const pill = $("#books");
+  const balanced = books.ok && books.data.ok && Math.abs(state.bal.a + state.bal.b - state.funded) < 1e-6;
+  pill.textContent = balanced ? "balanced" : books.ok ? "MISMATCH" : "unavailable";
+  pill.className = `pill ${balanced ? "ok" : books.ok ? "bad" : ""}`;
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  const live = !!state.token;
+  for (const el of document.querySelectorAll("#s2 button, #s2 input, #s2 select, #s3 button, #s3 input, #s3 select")) el.disabled = busy || !live;
+  $("#start").disabled = busy || live;
+}
+
+async function guarded(task) {
+  if (state.busy) return;
+  setBusy(true);
+  try { await task(); } finally { setBusy(false); }
+}
+
+$("#start").onclick = () => guarded(async () => {
+  const username = `demo-${random(4)}`;
+  const password = random(16);  // kept only in this page's memory
+  const reg = await call("POST", "/auth/register", { body: { username, password } });
+  if (!reg.ok) return log(reg.status, "Could not create the account", { detail: reg.message });
+  const tok = await call("POST", "/auth/token", { body: { username, password }, form: true });
+  if (!tok.ok) return log(tok.status, "Could not sign in", { detail: tok.message });
+  state.token = tok.data.access_token;
+  const a = await call("POST", "/wallets", { body: { currency: "INR" } });
+  const b = await call("POST", "/wallets", { body: { currency: "INR" } });
+  if (!a.ok || !b.ok) { state.token = null; return log(a.status || b.status, "Could not open wallets", { detail: a.message || b.message }); }
+  state.a = a.data.id;
+  state.b = b.data.id;
+  $("#idA").textContent = state.a;
+  $("#idB").textContent = state.b;
+  $("#s1").classList.add("done");
+  log(201, `Signed in as ${username}. Two wallets opened.`);
+  await refresh();
+});
+
+for (const group of document.querySelectorAll(".chips")) {
+  group.onclick = (event) => {
+    const chip = event.target.closest(".chip");
+    if (!chip || chip.disabled) return;
+    const input = $(`#${group.dataset.for}`);
+    if (chip.dataset.v === "max") {
+      const from = $("#direction").value === "ab" ? state.bal.a : state.bal.b;
+      input.value = String(from);
+    } else {
+      input.value = chip.dataset.v;
+    }
+  };
+}
+
+$("#mode").onchange = () => {
+  $("#modeHint").textContent = HINTS[$("#mode").value];
+  $("#raceRow").hidden = $("#mode").value !== "race";
 };
+$("#modeHint").textContent = HINTS.once;
+
+$("#fund").onclick = () => guarded(async () => {
+  const text = $("#fundAmount").value.trim();
+  if (!validAmount(text)) return log(0, "Enter an amount greater than zero.", { kind: "warn" });
+  const which = $("#fundWallet").value;
+  const r = await call("POST", `/admin/wallets/${state[which]}/credit?amount=${encodeURIComponent(text)}`);
+  log(r.status, r.ok ? `Added ${fmt(text)} to ${which === "a" ? "Alice" : "Bob"}` : "Top-up refused", { detail: r.ok ? "" : r.message });
+  if (r.ok) state.funded += Number(text);
+  await refresh();
+});
+
+function transferBody(from, to, amount) {
+  return { source_wallet_id: state[from], destination_wallet_id: state[to], amount, currency: "INR" };
+}
+const send = (body, key) => call("POST", "/transfers", { body, headers: { "Idempotency-Key": key } });
+
+function describe(r, amount) {
+  if (r.ok) return { text: r.replayed ? "Same reply returned, nothing moved again" : `Transferred ${fmt(amount)}`, badge: r.replayed ? "replayed" : "" };
+  if (r.status === 409) return { text: "Refused: the first request is still running", badge: "" };
+  return { text: `Refused: ${r.message || "request failed"}`, badge: "" };
+}
+
+$("#send").onclick = () => guarded(async () => {
+  const text = $("#sendAmount").value.trim();
+  if (!validAmount(text)) return log(0, "Enter an amount greater than zero.", { kind: "warn" });
+  const [from, to] = $("#direction").value === "ab" ? ["a", "b"] : ["b", "a"];
+  const mode = $("#mode").value;
+  const body = transferBody(from, to, text);
+  const sourceBefore = state.bal[from];
+
+  if (mode === "once") {
+    const r = await send(body, crypto.randomUUID());
+    const d = describe(r, text);
+    log(r.status, d.text, { badge: d.badge, detail: r.ok ? `transfer ${r.data.transfer_id}` : "" });
+  } else if (mode === "retry") {
+    const key = crypto.randomUUID();
+    const first = await send(body, key);
+    log(first.status, describe(first, text).text, { detail: first.ok ? `transfer ${first.data.transfer_id}` : "" });
+    const second = await send(body, key);
+    const d = describe(second, text);
+    log(second.status, `Retry: ${d.text}`, { badge: d.badge, detail: second.ok ? `transfer ${second.data.transfer_id}` : "" });
+  } else if (mode === "double") {
+    const key = crypto.randomUUID();
+    const [x, y] = await Promise.all([send(body, key), send(body, key)]);
+    for (const [name, r] of [["Click 1", x], ["Click 2", y]]) {
+      const d = describe(r, text);
+      log(r.status, `${name}: ${d.text}`, { badge: d.badge });
+    }
+  } else {
+    const count = Math.min(10, Math.max(2, parseInt($("#raceCount").value, 10) || 6));
+    const results = await Promise.all(Array.from({ length: count }, () => send(body, crypto.randomUUID())));
+    results.forEach((r, i) => log(r.status, `Transfer ${i + 1}: ${describe(r, text).text}`));
+    const accepted = results.filter((r) => r.ok).length;
+    const refused = results.filter((r) => r.status === 422).length;
+    summary(`${count} transfers of ${fmt(text)} at once: ${accepted} accepted, ${refused} refused for insufficient funds.`, accepted + refused < count);
+  }
+
+  await refresh();
+  const moved = sourceBefore - state.bal[from];
+  if (mode !== "race") {
+    const once = Math.abs(moved - Number(text)) < 1e-6;
+    if (mode === "once" && moved === 0) return;
+    if (mode === "retry" || mode === "double") {
+      summary(`Money moved out of the source wallet: ${fmt(moved)}. ${once ? "That is one transfer, as intended." : "That is not one transfer."}`, !once);
+    }
+  } else {
+    summary(`Source wallet went from ${fmt(sourceBefore)} to ${fmt(state.bal[from])}. It never went below zero.`, state.bal[from] < 0);
+  }
+});
 
 fetch("/ready").then((r) => r.json().then((d) => ({ ok: r.ok, d }))).then(({ ok, d }) => {
-  $("#status").textContent = ok ? `Live. Database ${d.database}, Redis ${d.redis}.` : "The service is up but a dependency is unavailable.";
+  $("#dot").classList.toggle("up", ok);
+  $("#status").textContent = ok ? `Live. Database ${d.database}, Redis ${d.redis}.` : "Reachable, but a dependency is unavailable.";
 }).catch(() => { $("#status").textContent = "The service did not answer."; });
 </script>
 </body>

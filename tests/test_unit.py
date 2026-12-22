@@ -145,4 +145,4 @@ def test_home_page_is_served_and_names_the_docs():
     response = TestClient(app).get("/")  # no `with`, so startup (and its database) is not needed
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "Run the demo" in response.text
+    assert "Create account and wallets" in response.text

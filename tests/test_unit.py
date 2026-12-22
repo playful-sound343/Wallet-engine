@@ -135,3 +135,14 @@ def test_connection_pool_exhaustion_is_a_retryable_503():
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "1"
     assert "Idempotency-Key" in json.loads(response.body)["detail"]
+
+
+def test_home_page_is_served_and_names_the_docs():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    response = TestClient(app).get("/")  # no `with`, so startup (and its database) is not needed
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "Run the demo" in response.text

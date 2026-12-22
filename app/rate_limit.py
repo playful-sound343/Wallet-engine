@@ -17,7 +17,7 @@ return current
 """
 
 _UUID_SEGMENT = re.compile(r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?=/|$)")
-EXEMPT_PATHS = {"/health", "/ready", "/metrics", "/openapi.json"}
+EXEMPT_PATHS = {"/", "/health", "/ready", "/metrics", "/openapi.json"}
 
 
 def bucket_path(path: str) -> str:

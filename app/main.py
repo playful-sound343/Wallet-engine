@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from prometheus_client import make_asgi_app
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
@@ -30,5 +32,12 @@ app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(MetricsMiddleware)
 app.include_router(router)
+
+
+@app.get("/", include_in_schema=False)
+async def home() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+
 app.mount("/metrics", make_asgi_app())
 configure_tracing(app)

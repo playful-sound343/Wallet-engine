@@ -368,6 +368,8 @@ async function refresh() {
     call("GET", `/wallets/${state.a}/balance`), call("GET", `/wallets/${state.b}/balance`), call("GET", "/admin/reconcile"),
   ]);
   const before = { ...state.bal };
+  const limited = [a, b, books].find((r) => r.status === 429);
+  if (limited) log(429, "Rate limit reached, so the balances below may be out of date.", { detail: "The sandbox allows a limited number of requests per minute. Wait a minute and run any action to refresh.", kind: "warn" });
   if (a.ok) state.bal.a = Number(a.data.balance);
   if (b.ok) state.bal.b = Number(b.data.balance);
   render();

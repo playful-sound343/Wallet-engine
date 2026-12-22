@@ -17,7 +17,7 @@ outbox table until the nightly reset, so webhook delivery is something to try lo
 | --- | --- |
 | `ENVIRONMENT` | `production` |
 | `SANDBOX_MODE` | `true` |
-| `RATE_LIMIT_PER_MINUTE` | `30` |
+| `RATE_LIMIT_PER_MINUTE` | `120` |
 | `DATABASE_URL` | `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require` |
 | `ALEMBIC_DATABASE_URL` | `postgresql+psycopg2://USER:PASSWORD@HOST/DB?sslmode=require` |
 | `REDIS_URL` | the Upstash `rediss://` URL |
